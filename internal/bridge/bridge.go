@@ -92,7 +92,7 @@ func (b *Bridge) Validate(ctx context.Context) {
 // Run consumes the queues and polls agentes.chat until ctx ends, then waits for every worker.
 func (b *Bridge) Run(ctx context.Context, pollEvery time.Duration) {
 	var wg sync.WaitGroup
-	consume := func(name string, q *store.Queue, workers int, h func(context.Context, []byte) error) {
+	consume := func(name string, q *store.Queue, workers int, h func(context.Context, []byte, int) error) {
 		wg.Go(func() {
 			err := q.Consume(ctx, workers, h, func(err error) { b.log.Warn("queue", "queue", name, "err", err) })
 			if ctx.Err() == nil {
@@ -101,11 +101,13 @@ func (b *Bridge) Run(ctx context.Context, pollEvery time.Duration) {
 		})
 	}
 	for id, rt := range b.routes {
-		consume("in:"+id, rt.in, 1, func(ctx context.Context, body []byte) error { return b.handleInbound(ctx, rt, body) })
-		consume("out:"+id, rt.out, 1, func(ctx context.Context, body []byte) error { return b.handleReply(ctx, rt, body) })
+		consume("in:"+id, rt.in, 1, func(ctx context.Context, body []byte, _ int) error { return b.handleInbound(ctx, rt, body) })
+		consume("out:"+id, rt.out, 1, func(ctx context.Context, body []byte, attempt int) error {
+			return b.handleReply(ctx, rt, body, attempt)
+		})
 		wg.Go(func() { b.pollLoop(ctx, rt, pollEvery) })
 	}
-	consume("timers", b.timers, 4, b.handleTimer)
+	consume("timers", b.timers, 4, func(ctx context.Context, body []byte, _ int) error { return b.handleTimer(ctx, body) })
 	wg.Wait()
 }
 

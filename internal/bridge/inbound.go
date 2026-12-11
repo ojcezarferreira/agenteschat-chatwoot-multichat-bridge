@@ -57,13 +57,26 @@ func cut(s string, n int) string {
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
 // handleInbound posts one customer message to agentes.chat, opening the thread on the first one.
-// Retries are safe: the idempotency key makes agentes.chat return the message it posted before.
+// The wait and its timers start before the post, so a message that never reaches the agent
+// still ends in a handoff. Retries are safe: the idempotency key makes agentes.chat return
+// the message it posted before.
 func (b *Bridge) handleInbound(ctx context.Context, rt *route, body []byte) error {
 	var j inboundJob
 	if err := json.Unmarshal(body, &j); err != nil {
 		return store.Drop(err)
 	}
 	log := b.log.With("route_id", rt.ID, "cw_conversation_id", j.Conv, "cw_message_id", j.MsgID)
+	since := b.now().UnixMilli()
+	err := b.st.Tx(ctx, func(tx *sql.Tx) error {
+		started, err := store.StartAwaiting(ctx, tx, rt.ID, j.Conv, since)
+		if err != nil || !started {
+			return err
+		}
+		return b.scheduleTimers(ctx, tx, rt, j.Conv, since)
+	})
+	if err != nil {
+		return err
+	}
 	conv, found, err := b.st.Conversation(ctx, rt.ID, j.Conv)
 	if err != nil {
 		return err
@@ -84,17 +97,6 @@ func (b *Bridge) handleInbound(ctx context.Context, rt *route, body []byte) erro
 		if err := b.st.SaveConversation(ctx, store.Conversation{RouteID: rt.ID, ConvID: j.Conv, InboxID: j.Inbox, ThreadID: thread}); err != nil {
 			return err
 		}
-	}
-	since := b.now().UnixMilli()
-	err = b.st.Tx(ctx, func(tx *sql.Tx) error {
-		started, err := store.StartAwaiting(ctx, tx, rt.ID, j.Conv, since)
-		if err != nil || !started {
-			return err
-		}
-		return b.scheduleTimers(ctx, tx, rt, j.Conv, since)
-	})
-	if err != nil {
-		return err
 	}
 	if err := rt.cw.Typing(ctx, j.Conv, true); err != nil {
 		log.Debug("typing indicator failed", "err", err)

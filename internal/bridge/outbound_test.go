@@ -109,7 +109,7 @@ func TestReplyWhatsAppAndInReplyTo(t *testing.T) {
 	mapConv(t, e, "r1", 10, 7, "t1")
 	m := agentMsg("m5", "", "**Olá** veja [o site](https://x.y)")
 	m.InReplyTo = "t1"
-	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(m)); err != nil {
+	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(m), 1); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.cw.find("POST", convPath+"messages")[0].Body; !strings.Contains(got, `*Olá* veja o site: https://x.y`) {
@@ -119,7 +119,10 @@ func TestReplyWhatsAppAndInReplyTo(t *testing.T) {
 
 func TestReplyUnknownThread(t *testing.T) {
 	e := setup(t)
-	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(agentMsg("m5", "t404", "hi"))); err != nil {
+	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(agentMsg("m5", "t404", "hi")), 1); err == nil {
+		t.Fatal("an early attempt must retry: the mapping may still be saving")
+	}
+	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(agentMsg("m5", "t404", "hi")), unmappedRetries+1); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.cw.Calls()) != 0 || !strings.Contains(e.logs.String(), "no conversation") {
@@ -148,10 +151,10 @@ func TestReplyHandoff(t *testing.T) {
 	}
 	want := []string{
 		`POST messages {"content":"Vou chamar alguém","message_type":"outgoing","private":false}`,
+		`POST toggle_status {"status":"open"}`,
 		`GET labels `,
 		`POST labels {"labels":["vip","human"]}`,
 		`POST assignments {"team_id":2}`,
-		`POST toggle_status {"status":"open"}`,
 		`POST messages {"content":"handed off","message_type":"outgoing","private":true}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -162,7 +165,7 @@ func TestReplyHandoff(t *testing.T) {
 func TestReplyMarkerOnly(t *testing.T) {
 	e := setup(t, func(r *config.Route) { r.Handoff.Label, r.Handoff.TeamID = "", 0 })
 	mapConv(t, e, "r1", 10, 3, "t1")
-	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(agentMsg("m5", "t1", " [HUMANO] "))); err != nil {
+	if err := e.b.handleReply(context.Background(), e.b.routes["r1"], mustJSON(agentMsg("m5", "t1", " [HUMANO] ")), 1); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.cw.find("POST", convPath+"messages")) != 0 {
@@ -174,12 +177,12 @@ func TestReplyErrors(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t)
 	rt := e.b.routes["r1"]
-	if err := e.b.handleReply(ctx, rt, []byte("{")); err == nil {
+	if err := e.b.handleReply(ctx, rt, []byte("{"), 1); err == nil {
 		t.Error("bad body accepted")
 	}
 	mapConv(t, e, "r1", 10, 3, "t1")
 	e.cw.failAll(500)
-	if err := e.b.handleReply(ctx, rt, mustJSON(agentMsg("m5", "t1", "hi"))); err == nil {
+	if err := e.b.handleReply(ctx, rt, mustJSON(agentMsg("m5", "t1", "hi")), 1); err == nil {
 		t.Error("chatwoot failure not reported")
 	}
 	e.cw.setFail(func(r *http.Request) int {
@@ -188,12 +191,13 @@ func TestReplyErrors(t *testing.T) {
 		}
 		return 0
 	})
-	e.st.DB.Exec(`CREATE TRIGGER no_clear BEFORE UPDATE ON conversations BEGIN SELECT RAISE(ABORT, 'boom'); END`)
-	if err := e.b.handleReply(ctx, rt, mustJSON(agentMsg("m6", "t1", "hi"))); err == nil {
+	e.st.DB.Exec(`INSERT INTO waits VALUES ('r1', 10, 1)`)
+	e.st.DB.Exec(`CREATE TRIGGER no_clear BEFORE DELETE ON waits BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	if err := e.b.handleReply(ctx, rt, mustJSON(agentMsg("m6", "t1", "hi")), 1); err == nil {
 		t.Error("store failure after delivery not reported")
 	}
 	e.st.Close()
-	if err := e.b.handleReply(ctx, rt, mustJSON(agentMsg("m7", "t1", "hi"))); err == nil {
+	if err := e.b.handleReply(ctx, rt, mustJSON(agentMsg("m7", "t1", "hi")), 1); err == nil {
 		t.Error("lookup failure not reported")
 	}
 }

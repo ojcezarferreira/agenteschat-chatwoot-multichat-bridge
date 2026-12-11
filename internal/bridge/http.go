@@ -44,6 +44,8 @@ func (b *Bridge) chatwootWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only customer messages while the bot owns the conversation (pending); open means a human took over.
 	if ev.Event != "message_created" || ev.MessageType != "incoming" || ev.Private || ev.Conversation.Status != "pending" {
+		b.log.Debug("ignored chatwoot event", "route_id", rt.ID, "event", ev.Event, "message_type", ev.MessageType,
+			"private", ev.Private, "status", ev.Conversation.Status, "cw_conversation_id", ev.Conversation.ID)
 		return
 	}
 	if ev.Account.ID != rt.AccountID || !rt.HasInbox(ev.Inbox.ID) {

@@ -54,7 +54,7 @@ func TestTimers(t *testing.T) {
 	if len(e.cw.find("POST", convPath+"toggle_status")) != 1 {
 		t.Fatal("automatic handoff did not open the conversation")
 	}
-	if c, _, _ := e.st.Conversation(ctx, "r1", 10); c.AwaitingSince != 0 {
+	if since, _ := e.st.Waiting(ctx, "r1", 10); since != 0 {
 		t.Fatal("handoff must stop the wait")
 	}
 	if err := e.b.handleTimer(ctx, []byte("{")); err == nil {
@@ -69,7 +69,7 @@ func TestTimerErrors(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t)
 	mapConv(t, e, "r1", 10, 3, "t1")
-	steps := []string{"labels", "assignments", "toggle_status", "messages"}
+	steps := []string{"toggle_status", "labels", "assignments", "messages"}
 	for _, step := range steps {
 		e.cw.setFail(func(r *http.Request) int {
 			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, step) {
@@ -86,13 +86,33 @@ func TestTimerErrors(t *testing.T) {
 		t.Error("nudge failure not reported")
 	}
 	e.cw.setFail(nil)
-	e.st.DB.Exec(`CREATE TRIGGER no_clear BEFORE UPDATE ON conversations BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	awaiting(t, e, 10, 1)
+	e.st.DB.Exec(`CREATE TRIGGER no_clear BEFORE DELETE ON waits BEGIN SELECT RAISE(ABORT, 'boom'); END`)
 	if err := e.b.handleTimer(ctx, timer("handoff", 10, 0)); err == nil {
 		t.Error("clear failure not reported")
 	}
 	e.st.Close()
 	if err := e.b.handleTimer(ctx, timer("nudge", 10, 0)); err == nil {
 		t.Error("lookup failure not reported")
+	}
+}
+
+func TestHandoffOptionalStepsRejected(t *testing.T) {
+	e := setup(t)
+	e.cw.setFail(func(r *http.Request) int {
+		if strings.HasSuffix(r.URL.Path, "labels") || strings.HasSuffix(r.URL.Path, "assignments") {
+			return 403
+		}
+		return 0
+	})
+	if err := e.b.handleTimer(context.Background(), timer("handoff", 10, 0)); err != nil {
+		t.Fatalf("a rejected label or team must not block the handoff: %v", err)
+	}
+	if len(e.cw.find("POST", convPath+"toggle_status")) != 1 || len(e.cw.find("POST", convPath+"messages")) != 1 {
+		t.Fatal("conversation not opened or note not posted")
+	}
+	if strings.Count(e.logs.String(), "handoff step skipped") != 2 {
+		t.Fatal("skipped steps not logged")
 	}
 }
 
@@ -119,7 +139,7 @@ func TestTimersDisabled(t *testing.T) {
 	if err := e.b.handleInbound(context.Background(), e.b.routes["r1"], mustJSON(inboundJob{Conv: 10, Inbox: 3, MsgID: 1, Text: "hi"})); err != nil {
 		t.Fatal(err)
 	}
-	if c, _, _ := e.st.Conversation(context.Background(), "r1", 10); c.AwaitingSince == 0 {
+	if since, _ := e.st.Waiting(context.Background(), "r1", 10); since == 0 {
 		t.Fatal("wait is tracked even without timers")
 	}
 }

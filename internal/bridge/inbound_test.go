@@ -40,6 +40,9 @@ func TestChatwootWebhookRejects(t *testing.T) {
 			t.Errorf("%s: status %d want %d", c.name, got, c.want)
 		}
 	}
+	if strings.Count(e.logs.String(), "ignored chatwoot event") != 4 {
+		t.Errorf("ignored events not logged with a reason:\n%s", e.logs.String())
+	}
 	e.start()
 	e.postChatwoot("r1", "ps-r1", cwEvent(99, 11, 3, "probe"))
 	waitFor(t, "probe", func() bool { return len(e.ag.find("POST", "/api/v1/messages")) == 1 })
@@ -104,8 +107,7 @@ func TestInboundFlow(t *testing.T) {
 	if second.ThreadID != "m1" || second.IdempotencyKey != "cw:1:101" {
 		t.Fatalf("second post %+v", second)
 	}
-	c, _, _ := e.st.Conversation(context.Background(), "r1", 10)
-	if c.AwaitingSince == 0 {
+	if since, _ := e.st.Waiting(context.Background(), "r1", 10); since == 0 {
 		t.Fatal("conversation is not awaiting a reply")
 	}
 }
@@ -147,7 +149,7 @@ func TestHandleInboundErrors(t *testing.T) {
 	}
 
 	e3 := setup(t)
-	e3.st.DB.Exec(`CREATE TRIGGER no_wait BEFORE UPDATE ON conversations BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	e3.st.DB.Exec(`CREATE TRIGGER no_wait BEFORE INSERT ON waits BEGIN SELECT RAISE(ABORT, 'boom'); END`)
 	if err := e3.b.handleInbound(ctx, e3.b.routes["r1"], []byte(job)); err == nil {
 		t.Error("awaiting failure not reported")
 	}
@@ -155,7 +157,7 @@ func TestHandleInboundErrors(t *testing.T) {
 
 func TestInboundLookupError(t *testing.T) {
 	e := setup(t)
-	e.st.Close()
+	e.st.DB.Exec(`DROP TABLE conversations`)
 	err := e.b.handleInbound(context.Background(), e.b.routes["r1"], mustJSON(inboundJob{Conv: 1, Text: "x"}))
 	if err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)

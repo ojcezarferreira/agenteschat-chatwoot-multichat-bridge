@@ -38,7 +38,8 @@ sequenceDiagram
 - **Exactly one thread per conversation.** One worker per route keeps order, and
   idempotency keys stop Chatwoot retries from posting twice.
 - **Human handoff.** The agent writes `[HUMANO]`. The bridge then opens the
-  conversation, adds a label, assigns a team, and leaves a private note.
+  conversation, adds a label, assigns a team, and leaves a private note. If
+  agentes.chat cannot be reached, the timeout still hands the customer to your team.
 - **Timeouts.** It sends a waiting message after N minutes and hands off
   automatically after M minutes.
 - **WhatsApp formatting.** Markdown bold and links are converted for WhatsApp inboxes.
@@ -93,7 +94,8 @@ go build -o bridge .
 ./bridge -config config.json      # or set BRIDGE_CONFIG_JSON
 ```
 
-Go 1.27 or later is required. No C compiler is needed.
+Go 1.27.x is required: the SQLite driver checks each new Go minor release before
+it builds on it. No C compiler is needed.
 
 ## Configuration
 

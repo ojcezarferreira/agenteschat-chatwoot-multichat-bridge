@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/config"
 )
 
 // 1 and 2: a message opens a thread, the reply reaches Chatwoot, the next message stays in the thread.
@@ -73,6 +75,18 @@ func TestAcceptanceCatchUp(t *testing.T) {
 	if n := len(e.cw.find("POST", convPath+"messages")); n != 1 {
 		t.Fatalf("delivered %d times", n)
 	}
+}
+
+// A customer message that can never reach the agent still ends with the team.
+func TestAcceptanceAgentUnreachable(t *testing.T) {
+	e := setup(t, func(r *config.Route) {
+		r.Timeouts.NudgeAfter.D = 0
+		r.Timeouts.HandoffAfter.D = 200 * time.Millisecond
+	})
+	e.ag.failAll(400)
+	e.start()
+	e.postChatwoot("r1", "ps-r1", cwEvent(1, 10, 3, "oi"))
+	waitFor(t, "handoff", func() bool { return len(e.cw.find("POST", convPath+"toggle_status")) == 1 })
 }
 
 // 6: two routes never cross: a reply on one route's webhook cannot reach the other route's conversation.

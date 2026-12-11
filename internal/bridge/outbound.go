@@ -11,11 +11,16 @@ import (
 
 	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/agentes"
 	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/config"
+	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/remote"
 	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/store"
 )
 
 // pageSize is the agentes.chat maximum for GET /api/v1/messages.
 const pageSize = 100
+
+// unmappedRetries retries a reply for an unknown thread (after 1 s, then 16 s), because the
+// first message's mapping may still be saving when a fast reply arrives.
+const unmappedRetries = 2
 
 type timerJob struct {
 	Kind  string `json:"kind"` // nudge or handoff
@@ -53,7 +58,7 @@ func (b *Bridge) enqueueReply(ctx context.Context, tx *sql.Tx, rt *route, m agen
 
 // handleReply delivers one reply to Chatwoot. The send is the only call that
 // is not idempotent, so the handoff that may follow runs as its own job.
-func (b *Bridge) handleReply(ctx context.Context, rt *route, body []byte) error {
+func (b *Bridge) handleReply(ctx context.Context, rt *route, body []byte, attempt int) error {
 	var m agentes.Message
 	if err := json.Unmarshal(body, &m); err != nil {
 		return store.Drop(err)
@@ -65,6 +70,9 @@ func (b *Bridge) handleReply(ctx context.Context, rt *route, body []byte) error 
 	}
 	if err != nil {
 		return err
+	}
+	if !ok && attempt <= unmappedRetries {
+		return errors.New("no conversation for this thread yet")
 	}
 	if !ok {
 		log.Warn("no conversation for this thread, skipping reply")
@@ -123,14 +131,14 @@ func (b *Bridge) handleTimer(ctx context.Context, body []byte) error {
 	if rt == nil {
 		return nil
 	}
-	conv, ok, err := b.st.Conversation(ctx, rt.ID, j.Conv)
+	since, err := b.st.Waiting(ctx, rt.ID, j.Conv)
 	if err != nil {
 		return err
 	}
-	if !ok || (j.Since != 0 && conv.AwaitingSince != j.Since) {
+	if j.Since != 0 && since != j.Since {
 		return nil
 	}
-	log := b.log.With("route_id", rt.ID, "cw_conversation_id", j.Conv, "thread_id", conv.ThreadID)
+	log := b.log.With("route_id", rt.ID, "cw_conversation_id", j.Conv)
 	switch j.Kind {
 	case "nudge":
 		log.Info("agent is slow, sending the waiting message")
@@ -145,20 +153,30 @@ func (b *Bridge) handleTimer(ctx context.Context, body []byte) error {
 	return store.Drop(errors.New("unknown timer kind " + j.Kind))
 }
 
-// handoff runs the idempotent steps first and the private note last, so a retry repeats at most the note.
+// handoff opens the conversation first, because that is what stops the bot. The label and
+// team are extras: a 4xx (such as a bot token without that permission) is logged and skipped.
+// The private note runs last, so a retry repeats at most the note.
 func (b *Bridge) handoff(ctx context.Context, rt *route, conv int) error {
+	if err := rt.cw.ToggleStatus(ctx, conv, "open"); err != nil {
+		return classify(err)
+	}
+	optional := func(step string, err error) error {
+		var se *remote.StatusError
+		if errors.As(err, &se) && se.Code >= 400 && se.Code < 500 {
+			b.log.Warn("handoff step skipped", "step", step, "route_id", rt.ID, "cw_conversation_id", conv, "err", err)
+			return nil
+		}
+		return err
+	}
 	if rt.Handoff.Label != "" {
-		if err := rt.cw.AddLabel(ctx, conv, rt.Handoff.Label); err != nil {
-			return classify(err)
+		if err := optional("label", rt.cw.AddLabel(ctx, conv, rt.Handoff.Label)); err != nil {
+			return err
 		}
 	}
 	if rt.Handoff.TeamID != 0 {
-		if err := rt.cw.AssignTeam(ctx, conv, rt.Handoff.TeamID); err != nil {
-			return classify(err)
+		if err := optional("team", rt.cw.AssignTeam(ctx, conv, rt.Handoff.TeamID)); err != nil {
+			return err
 		}
-	}
-	if err := rt.cw.ToggleStatus(ctx, conv, "open"); err != nil {
-		return classify(err)
 	}
 	return classify(rt.cw.SendMessage(ctx, conv, rt.Handoff.Note, true))
 }

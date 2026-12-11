@@ -42,6 +42,7 @@ others. When a route outgrows one worker, split its inboxes across routes.
 
 | Table | Purpose |
 | --- | --- |
-| `conversations` | `(route_id, cw_conversation_id)` → `thread_id`, inbox, and `awaiting_since` (first unanswered customer message, ms). Unique per `(route_id, thread_id)`. |
+| `conversations` | `(route_id, cw_conversation_id)` → `thread_id` and inbox. Unique per `(route_id, thread_id)`. |
+| `waits` | `(route_id, cw_conversation_id)` → time of the first unanswered customer message (ms). Drives the timers. |
 | `cursors` | Last agentes.chat message id the poller read, per route. |
 | `_liustack_queue*` | The driver's queue tables. Messages, retries, dedup keys, and dead messages. |

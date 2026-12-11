@@ -18,11 +18,16 @@ CREATE TABLE IF NOT EXISTS conversations (
 	cw_conversation_id INTEGER NOT NULL,
 	cw_inbox_id        INTEGER NOT NULL,
 	thread_id          TEXT    NOT NULL,
-	awaiting_since     INTEGER NOT NULL DEFAULT 0,
 	created_at         INTEGER NOT NULL DEFAULT (unixepoch()),
 	PRIMARY KEY (route_id, cw_conversation_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS conversations_thread ON conversations (route_id, thread_id);
+CREATE TABLE IF NOT EXISTS waits (
+	route_id           TEXT    NOT NULL,
+	cw_conversation_id INTEGER NOT NULL,
+	since              INTEGER NOT NULL,
+	PRIMARY KEY (route_id, cw_conversation_id)
+);
 CREATE TABLE IF NOT EXISTS cursors (
 	route_id TEXT PRIMARY KEY,
 	after_id TEXT NOT NULL
@@ -34,13 +39,11 @@ const MaxAttempts = 8
 type Store struct{ DB *sql.DB }
 
 // Conversation maps a Chatwoot conversation to an agentes.chat thread.
-// AwaitingSince is the unix milliseconds of the first unanswered customer message, or 0.
 type Conversation struct {
-	RouteID       string
-	ConvID        int
-	InboxID       int
-	ThreadID      string
-	AwaitingSince int64
+	RouteID  string
+	ConvID   int
+	InboxID  int
+	ThreadID string
 }
 
 func Open(path string) (*Store, error) {
@@ -59,7 +62,7 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error                   { return s.DB.Close() }
 func (s *Store) Ping(ctx context.Context) error { return s.DB.PingContext(ctx) }
 
-const convCols = `SELECT route_id, cw_conversation_id, cw_inbox_id, thread_id, awaiting_since FROM conversations `
+const convCols = `SELECT route_id, cw_conversation_id, cw_inbox_id, thread_id FROM conversations `
 
 func (s *Store) Conversation(ctx context.Context, route string, conv int) (Conversation, bool, error) {
 	return s.one(ctx, convCols+`WHERE route_id = ? AND cw_conversation_id = ?`, route, conv)
@@ -71,7 +74,7 @@ func (s *Store) ByThread(ctx context.Context, route, thread string) (Conversatio
 
 func (s *Store) one(ctx context.Context, q string, args ...any) (Conversation, bool, error) {
 	var c Conversation
-	err := s.DB.QueryRowContext(ctx, q, args...).Scan(&c.RouteID, &c.ConvID, &c.InboxID, &c.ThreadID, &c.AwaitingSince)
+	err := s.DB.QueryRowContext(ctx, q, args...).Scan(&c.RouteID, &c.ConvID, &c.InboxID, &c.ThreadID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
@@ -98,9 +101,20 @@ func (s *Store) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// Waiting returns the unix milliseconds of the first unanswered customer message, or 0.
+// A wait exists apart from the thread mapping, so it also covers a message that never reached the agent.
+func (s *Store) Waiting(ctx context.Context, route string, conv int) (int64, error) {
+	var since int64
+	err := s.DB.QueryRowContext(ctx, `SELECT since FROM waits WHERE route_id = ? AND cw_conversation_id = ?`, route, conv).Scan(&since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return since, err
+}
+
 // StartAwaiting marks the conversation as waiting since since, unless it already waits. It reports whether it started.
 func StartAwaiting(ctx context.Context, tx *sql.Tx, route string, conv int, since int64) (bool, error) {
-	res, err := tx.ExecContext(ctx, `UPDATE conversations SET awaiting_since = ? WHERE route_id = ? AND cw_conversation_id = ? AND awaiting_since = 0`, since, route, conv)
+	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO waits (route_id, cw_conversation_id, since) VALUES (?, ?, ?)`, route, conv, since)
 	if err != nil {
 		return false, err
 	}
@@ -109,7 +123,7 @@ func StartAwaiting(ctx context.Context, tx *sql.Tx, route string, conv int, sinc
 }
 
 func ClearAwaiting(ctx context.Context, tx *sql.Tx, route string, conv int) error {
-	_, err := tx.ExecContext(ctx, `UPDATE conversations SET awaiting_since = 0 WHERE route_id = ? AND cw_conversation_id = ?`, route, conv)
+	_, err := tx.ExecContext(ctx, `DELETE FROM waits WHERE route_id = ? AND cw_conversation_id = ?`, route, conv)
 	return err
 }
 
@@ -159,13 +173,14 @@ func (q *Queue) PublishTx(ctx context.Context, tx *sql.Tx, body []byte, dedup st
 	return q.q.PublishTx(ctx, tx, body, publishOpts(dedup, delay)...)
 }
 
-// Consume runs h until ctx ends. A handler error retries later; see Retry and Drop.
-func (q *Queue) Consume(ctx context.Context, workers int, h func(context.Context, []byte) error, onErr func(error)) error {
+// Consume runs h until ctx ends. h gets the body and the attempt, 1 the first time.
+// A handler error retries later; see Retry and Drop.
+func (q *Queue) Consume(ctx context.Context, workers int, h func(context.Context, []byte, int) error, onErr func(error)) error {
 	opts := []queue.ConsumeOption{queue.Workers(workers), queue.MaxAttempts(MaxAttempts)}
 	if onErr != nil {
 		opts = append(opts, queue.OnError(onErr))
 	}
-	return q.q.Consume(ctx, func(ctx context.Context, m *queue.Message) error { return h(ctx, m.Body) }, opts...)
+	return q.q.Consume(ctx, func(ctx context.Context, m *queue.Message) error { return h(ctx, m.Body, m.Attempt) }, opts...)
 }
 
 // Retry asks the queue to run the message again after d without counting a failure.

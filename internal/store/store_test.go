@@ -65,7 +65,9 @@ func TestConversations(t *testing.T) {
 
 func TestAwaiting(t *testing.T) {
 	s, ctx := open(t), context.Background()
-	s.SaveConversation(ctx, Conversation{RouteID: "r", ConvID: 1, ThreadID: "t"})
+	if since, err := s.Waiting(ctx, "r", 1); since != 0 || err != nil {
+		t.Fatalf("no wait yet: %d %v", since, err)
+	}
 	started := func(since int64) bool {
 		var ok bool
 		if err := s.Tx(ctx, func(tx *sql.Tx) (err error) { ok, err = StartAwaiting(ctx, tx, "r", 1, since); return err }); err != nil {
@@ -74,10 +76,10 @@ func TestAwaiting(t *testing.T) {
 		return ok
 	}
 	if !started(100) || started(200) {
-		t.Fatal("only the first unanswered message starts the wait")
+		t.Fatal("only the first unanswered message starts the wait, even before a thread exists")
 	}
-	if c, _, _ := s.Conversation(ctx, "r", 1); c.AwaitingSince != 100 {
-		t.Fatalf("awaiting %d", c.AwaitingSince)
+	if since, _ := s.Waiting(ctx, "r", 1); since != 100 {
+		t.Fatalf("awaiting %d", since)
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error { return ClearAwaiting(ctx, tx, "r", 1) }); err != nil {
 		t.Fatal(err)
@@ -133,6 +135,9 @@ func TestClosedErrors(t *testing.T) {
 	if _, _, err := s.Cursor(ctx, "r"); err == nil {
 		t.Error("cursor")
 	}
+	if _, err := s.Waiting(ctx, "r", 1); err == nil {
+		t.Error("waiting")
+	}
 	if err := s.Tx(ctx, func(*sql.Tx) error { return nil }); err == nil {
 		t.Error("tx")
 	}
@@ -142,14 +147,14 @@ func TestClosedErrors(t *testing.T) {
 	if err := q.Publish(ctx, []byte("x"), "", 0); err == nil {
 		t.Error("publish")
 	}
-	if err := q.Consume(ctx, 1, func(context.Context, []byte) error { return nil }, nil); err == nil {
+	if err := q.Consume(ctx, 1, func(context.Context, []byte, int) error { return nil }, nil); err == nil {
 		t.Error("consume")
 	}
 }
 
 func TestTxStatementErrors(t *testing.T) {
 	s, ctx := open(t), context.Background()
-	s.DB.Exec(`DROP TABLE conversations; DROP TABLE cursors`)
+	s.DB.Exec(`DROP TABLE conversations; DROP TABLE cursors; DROP TABLE waits`)
 	s.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := StartAwaiting(ctx, tx, "r", 1, 1); err == nil {
 			t.Error("start awaiting")
@@ -194,7 +199,10 @@ func TestQueue(t *testing.T) {
 	errs := make(chan error, 4)
 	done := make(chan error, 1)
 	go func() {
-		done <- q.Consume(ctx, 1, func(_ context.Context, b []byte) error {
+		done <- q.Consume(ctx, 1, func(_ context.Context, b []byte, attempt int) error {
+			if attempt != 1 {
+				t.Errorf("attempt %d", attempt)
+			}
 			got <- string(b)
 			if string(b) == "b" {
 				return Drop(errors.New("dropped"))
