@@ -1,0 +1,13 @@
+# Local data and build output
+*.db
+*.db-*
+/bin/
+/coverage/
+/config.json
+.env
+
+# Agent and planning artifacts stay local
+.claude/
+/docs/superpowers/
+/.superpowers/
+/.ai/

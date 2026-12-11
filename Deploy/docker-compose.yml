@@ -1,0 +1,41 @@
+# Coolify: create a "Docker Compose" resource from this repository and set the
+# compose file to /Deploy/docker-compose.yml. Fill the variables Coolify lists
+# (the ":?" ones block deploys while empty), then give the bridge service a
+# domain on port 8080. Locally: docker compose -f Deploy/docker-compose.yml up --build
+services:
+  bridge:
+    build:
+      context: ..
+      dockerfile: Deploy/Dockerfile
+    restart: unless-stopped
+    # SIGTERM drains webhooks (up to 10 s) and queue workers (up to 9 s) before the
+    # SQLite file closes; the 30 s window stops Docker from killing a clean shutdown.
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    environment:
+      # Coolify routes the service domain to this port.
+      SERVICE_URL_BRIDGE_8080: ""
+      # The whole JSON configuration (docs/configuration.md). Keep its "db" at /data/bridge.db.
+      BRIDGE_CONFIG_JSON: ${BRIDGE_CONFIG_JSON:?}
+      # Secrets named by the configuration: one block per route. Rename and repeat for more routes.
+      CW_BOT_TOKEN_SUPPORT: ${CW_BOT_TOKEN_SUPPORT:?}
+      CW_PATH_SECRET_SUPPORT: ${CW_PATH_SECRET_SUPPORT:?}
+      AGI_TOKEN_SUPPORT: ${AGI_TOKEN_SUPPORT:?}
+      AGI_WHSEC_SUPPORT: ${AGI_WHSEC_SUPPORT:?}
+    volumes:
+      # Local disk only: SQLite WAL does not work on network storage.
+      - bridge-data:/data
+    healthcheck:
+      test: ["CMD", "/bridge", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  bridge-data:

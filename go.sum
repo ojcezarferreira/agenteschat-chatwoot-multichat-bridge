@@ -1,0 +1,4 @@
+github.com/liustack/sqlite v0.8.0 h1:OkpctmwQWVtbwt07orokRbfrftR+YP11ezm1l808Q2U=
+github.com/liustack/sqlite v0.8.0/go.mod h1:8qI9IQrk6wgF5x4N/2c68u1Isq94/SvdsktL2gvC+3c=
+golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
+golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

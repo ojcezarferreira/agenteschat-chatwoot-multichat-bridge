@@ -1,0 +1,40 @@
+{
+  "listen": ":8080",
+  "db": "/data/bridge.db",
+  "log_level": "info",
+  "poll_interval": "30s",
+  "chatwoots": {
+    "main": { "base_url": "https://chat.example.com" }
+  },
+  "routes": [
+    {
+      "id": "support",
+      "chatwoot": "main",
+      "account_id": 1,
+      "inbox_ids": [3, 7],
+      "whatsapp_inbox_ids": [7],
+      "bot_token_env": "CW_BOT_TOKEN_SUPPORT",
+      "path_secret_env": "CW_PATH_SECRET_SUPPORT",
+      "agentes": {
+        "base_url": "https://agentes.chat",
+        "token_env": "AGI_TOKEN_SUPPORT",
+        "webhook_secret_env": "AGI_WHSEC_SUPPORT",
+        "channel_id": "00000000-0000-0000-0000-000000000000",
+        "mention": "",
+        "agent_id": ""
+      },
+      "forward_people": false,
+      "handoff": {
+        "marker": "[HUMANO]",
+        "team_id": 0,
+        "label": "needs-human",
+        "note": "The bot handed this conversation to the team."
+      },
+      "timeouts": {
+        "nudge_after": "3m",
+        "nudge_text": "Just a moment, I'm looking into it…",
+        "handoff_after": "10m"
+      }
+    }
+  ]
+}
