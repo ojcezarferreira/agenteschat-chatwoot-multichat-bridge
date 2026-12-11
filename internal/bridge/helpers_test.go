@@ -180,8 +180,13 @@ func (e *env) agentesReply(w http.ResponseWriter, r *http.Request, body string) 
 	default:
 		after := r.URL.Query().Get("after")
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		var feed []agentes.Message
 		e.mu.Lock()
-		feed := e.feed
+		for _, m := range e.feed {
+			if m.ChannelID == "" || m.ChannelID == r.URL.Query().Get("channel_id") {
+				feed = append(feed, m)
+			}
+		}
 		e.mu.Unlock()
 		var page []agentes.Message
 		if after == "" {
@@ -203,18 +208,36 @@ func (e *env) setFeed(ms ...agentes.Message) {
 	e.feed = ms
 }
 
-// start runs the consumers and pollers until the test ends.
-func (e *env) start() {
+// start runs the consumers and pollers until the test ends, polling every 20 ms.
+func (e *env) start() { e.startEvery(20 * time.Millisecond) }
+
+// startEvery runs the bridge and waits until every route's first poll set its cursor,
+// so messages added to the feed afterwards count as new.
+func (e *env) startEvery(poll time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		e.b.Run(ctx, 20*time.Millisecond)
+		e.b.Run(ctx, poll)
 		close(done)
 	}()
 	e.t.Cleanup(func() {
 		cancel()
 		<-done
 	})
+	for _, id := range e.b.Routes() {
+		waitFor(e.t, "first poll of "+id, func() bool { _, ok, _ := e.st.Cursor(context.Background(), id); return ok })
+	}
+}
+
+// reply publishes agent messages in the route's channel and fires the route's webhook.
+func (e *env) reply(route string, ms ...agentes.Message) int {
+	e.mu.Lock()
+	for _, m := range ms {
+		m.ChannelID = "ch-" + route
+		e.feed = append(e.feed, m)
+	}
+	e.mu.Unlock()
+	return e.postAgentes(route, `{"type":"message.created"}`)
 }
 
 func (e *env) do(req *http.Request) *httptest.ResponseRecorder {

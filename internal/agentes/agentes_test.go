@@ -65,26 +65,6 @@ func TestVerifyRejects(t *testing.T) {
 	}
 }
 
-func TestParseWebhook(t *testing.T) {
-	msg := `{"id":"m1","channel_id":"c1","thread_id":"t1","author":{"type":"agent","id":"a1","name":"Bot"},"text":"hi","in_reply_to":null,"created_at":"x"}`
-	for _, body := range []string{
-		msg,
-		`{"type":"message.created","data":` + msg + `}`,
-		`{"message":` + msg + `}`,
-		`{"data":{"message":` + msg + `}}`,
-	} {
-		m, ok := ParseWebhook([]byte(body))
-		if !ok || m.ID != "m1" || m.Author.Type != "agent" || m.Thread() != "t1" {
-			t.Fatalf("%s: got %+v %v", body, m, ok)
-		}
-	}
-	for _, body := range []string{`nope`, `{"data":{"x":1}}`, `{"id":"m1"}`, `[]`} {
-		if _, ok := ParseWebhook([]byte(body)); ok {
-			t.Fatalf("%s: parsed", body)
-		}
-	}
-}
-
 func TestThread(t *testing.T) {
 	if (Message{ID: "root"}).Thread() != "root" {
 		t.Fatal("root message is its own thread")

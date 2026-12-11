@@ -51,17 +51,20 @@ missing or the agent is not in the channel. Finally typing is turned on (best ef
 
 ## Outgoing: agentes.chat → Chatwoot
 
-`POST /agentes/{route}` receives the integration app webhook.
+`POST /agentes/{route}` receives the integration app webhook. agentes.chat does
+not document the webhook body, so the bridge treats the webhook as a trigger only
+and never reads the body:
 
 1. The Standard Webhooks signature is verified: HMAC-SHA256 of
    `{webhook-id}.{webhook-timestamp}.{body}` with the base64 secret (the
    `whsec_` prefix is removed), compared with each `v1,` signature. A timestamp
    more than 5 minutes away is rejected. Failure answers 401.
 2. At debug level the raw body is logged.
-3. The message is searched at the root, `data`, `message`, or `data.message`.
-   A body without one answers 200 and logs `agentes webhook without a message`.
-4. Accepted messages are queued with the dedup key `ag:{message.id}`. The poller
-   uses the same key, so a reply arrives once by either path.
+3. The route's poller is woken at once (see [polling](#polling)) and the handler
+   answers 200. At most one wake-up is pending per route; extra deliveries fold into it.
+
+The webhook only makes polling immediate. A repeated delivery causes one more
+read and nothing else, so webhook ids need no deduplication.
 
 A message is accepted when its channel is the route's (or absent) and its author is:
 
@@ -81,11 +84,12 @@ transaction queues a `handoff` timer job.
 
 ## Polling
 
-Every `poll_interval`, per route, `GET /api/v1/messages?channel_id=…&after={cursor}&limit=100`
-returns messages oldest first. Each page is queued and the cursor (the last id
-read) is saved in one transaction. A full page reads the next page at once.
+On each webhook, and every `poll_interval` as a safety net, per route,
+`GET /api/v1/messages?channel_id=…&after={cursor}&limit=100` returns messages
+oldest first (schema `IntegrationMessage` in the agentes.chat OpenAPI document). Each accepted message is queued with the dedup key `ag:{message.id}`, and the
+cursor (the last id read) is saved in the same transaction. A full page reads the next page at once.
 The first poll of a route only stores the latest message id, so channel history
-is never replayed. Polling covers lost webhooks and downtime.
+is never replayed. The interval covers lost webhooks and downtime.
 
 ## Timeouts
 

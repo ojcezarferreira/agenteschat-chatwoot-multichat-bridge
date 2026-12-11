@@ -23,7 +23,8 @@ sequenceDiagram
     C->>CW: "Hi, my invoice failed"
     CW->>B: Agent Bot webhook
     B->>A: POST /api/v1/messages (new thread)
-    A-->>B: Signed webhook: agent reply
+    A-->>B: Signed webhook (trigger)
+    B->>A: GET /api/v1/messages (new replies)
     B->>CW: Outgoing message
     CW->>C: "Let me check that for you…"
     Note over B,CW: Reply contains [HUMANO] → conversation opens for the team
@@ -137,10 +138,11 @@ Every field, default, and the boot validation are described in
 ## How it works
 
 The webhook handlers only validate and enqueue, then answer at once. Queue
-workers do the remote calls, and failures retry with backoff. A poller reads the
-channel every 30 seconds and feeds the same queue, deduplicated by message id,
-so each reply reaches the customer once whether it came by webhook or by
-polling. The full contracts are in [bridge contracts](docs/bridge.md), and the
+workers do the remote calls, and failures retry with backoff. The agentes.chat
+webhook is only a signed trigger: it wakes the route's poller, which reads new
+replies through the documented `GET /api/v1/messages` API. The same poller also
+runs every 30 seconds as a safety net, and each reply is queued once by
+message id. The full contracts are in [bridge contracts](docs/bridge.md), and the
 package layout is in [architecture](docs/architecture.md).
 
 **Limits.** SQLite means one instance per database file. You scale by adding

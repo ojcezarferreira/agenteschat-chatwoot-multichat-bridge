@@ -1,5 +1,7 @@
 // Package agentes talks to the agentes.chat integration API
 // (https://agentes.chat/api/openapi.json) and verifies its Standard Webhooks.
+// The webhook body is undocumented, so the bridge never reads it: a verified
+// delivery only triggers a read of GET /api/v1/messages.
 package agentes
 
 import (
@@ -7,7 +9,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -103,24 +104,6 @@ func (c *Client) Messages(ctx context.Context, channelID, after string, limit in
 	var out Page
 	err := remote.DoJSON(ctx, c.http, http.MethodGet, c.base+"/api/v1/messages?"+q.Encode(), c.header, nil, &out)
 	return out, err
-}
-
-// ParseWebhook finds the message in a webhook body: at the root, or under data, message or data.message.
-// shortcut: the body format is undocumented; tighten this once a real delivery is captured.
-func ParseWebhook(body []byte) (Message, bool) {
-	var root map[string]json.RawMessage
-	if json.Unmarshal(body, &root) != nil {
-		return Message{}, false
-	}
-	var data map[string]json.RawMessage
-	json.Unmarshal(root["data"], &data)
-	for _, raw := range []json.RawMessage{body, root["data"], root["message"], data["message"]} {
-		var m Message
-		if json.Unmarshal(raw, &m) == nil && m.ID != "" && m.Author.Type != "" {
-			return m, true
-		}
-	}
-	return Message{}, false
 }
 
 const tolerance = 5 * time.Minute

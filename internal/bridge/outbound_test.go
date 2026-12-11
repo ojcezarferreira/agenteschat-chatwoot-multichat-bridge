@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/agentes"
 	"github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge/internal/config"
@@ -21,7 +22,7 @@ func mapConv(t *testing.T, e *env, route string, conv, inbox int, thread string)
 	}
 }
 
-func TestAgentesWebhookRejects(t *testing.T) {
+func TestAgentesWebhook(t *testing.T) {
 	e := setup(t)
 	if got := e.postAgentes("nope", `{}`); got != 404 {
 		t.Errorf("unknown route: %d", got)
@@ -30,25 +31,33 @@ func TestAgentesWebhookRejects(t *testing.T) {
 	if got := e.do(req).Code; got != 401 {
 		t.Errorf("unsigned: %d", got)
 	}
-	if got := e.postAgentes("r1", `{"event":"ping"}`); got != 200 {
-		t.Errorf("no message: %d", got)
-	}
-	if !strings.Contains(e.logs.String(), `{\"event\":\"ping\"}`) {
-		t.Error("raw body not logged at debug")
-	}
-	echo := agentMsg("m0", "t1", "echo")
-	echo.Author.Type = "app"
-	breakQueues(t, e)
-	if got := e.postAgentes("r1", string(mustJSON(echo))); got != 200 {
-		t.Errorf("app echo must be ignored before queueing: %d", got)
-	}
 	big := httptest.NewRequest(http.MethodPost, "/agentes/r1", strings.NewReader(strings.Repeat("x", maxBody+1)))
 	if got := e.do(big).Code; got != 400 {
 		t.Errorf("oversized body: %d", got)
 	}
-	if got := e.postAgentes("r1", string(mustJSON(agentMsg("m1", "t1", "hi")))); got != 500 {
-		t.Errorf("store down: %d", got)
+	if len(e.b.routes["r1"].wake) != 0 {
+		t.Fatal("a rejected webhook woke the poller")
 	}
+	for range 3 {
+		if got := e.postAgentes("r1", `{"event":"ping"}`); got != 200 {
+			t.Fatalf("valid webhook: %d", got)
+		}
+	}
+	if len(e.b.routes["r1"].wake) != 1 {
+		t.Fatal("valid webhooks must leave exactly one pending wake-up")
+	}
+	if !strings.Contains(e.logs.String(), `{\"event\":\"ping\"}`) {
+		t.Error("raw body not logged at debug")
+	}
+}
+
+// The webhook alone delivers a reply: with an hour between polls, only the wake-up can read it.
+func TestWebhookTriggersPoll(t *testing.T) {
+	e := setup(t)
+	mapConv(t, e, "r1", 10, 3, "t1")
+	e.startEvery(time.Hour)
+	e.reply("r1", agentMsg("m5", "t1", "hi"))
+	waitFor(t, "delivery", func() bool { return len(e.cw.find("POST", convPath+"messages")) == 1 })
 }
 
 func TestAccept(t *testing.T) {
@@ -94,7 +103,7 @@ func TestReplyDelivered(t *testing.T) {
 	e := setup(t)
 	mapConv(t, e, "r1", 10, 3, "t1")
 	e.start()
-	if got := e.postAgentes("r1", string(mustJSON(agentMsg("m5", "t1", "**Olá** veja [o site](https://x.y)")))); got != 200 {
+	if got := e.reply("r1", agentMsg("m5", "t1", "**Olá** veja [o site](https://x.y)")); got != 200 {
 		t.Fatalf("status %d", got)
 	}
 	waitFor(t, "delivery", func() bool { return len(e.cw.find("POST", convPath+"messages")) == 1 })
@@ -134,7 +143,7 @@ func TestReplyHandoff(t *testing.T) {
 	e := setup(t)
 	mapConv(t, e, "r1", 10, 3, "t1")
 	e.start()
-	e.postAgentes("r1", string(mustJSON(agentMsg("m5", "t1", "Vou chamar alguém [HUMANO]"))))
+	e.reply("r1", agentMsg("m5", "t1", "Vou chamar alguém [HUMANO]"))
 	waitFor(t, "handoff note", func() bool {
 		for _, c := range e.cw.find("POST", convPath+"messages") {
 			if strings.Contains(c.Body, `"private":true`) {

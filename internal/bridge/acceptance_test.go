@@ -17,7 +17,7 @@ func TestAcceptanceConversation(t *testing.T) {
 	e.start()
 	e.postChatwoot("r1", "ps-r1", cwEvent(1, 10, 3, "oi"))
 	waitFor(t, "thread", func() bool { _, ok, _ := e.st.Conversation(context.Background(), "r1", 10); return ok })
-	e.postAgentes("r1", string(mustJSON(agentMsg("a1", "m1", "Olá!"))))
+	e.reply("r1", agentMsg("a1", "m1", "Olá!"))
 	waitFor(t, "reply", func() bool { return len(e.cw.find("POST", convPath+"messages")) == 1 })
 	e.postChatwoot("r1", "ps-r1", cwEvent(2, 10, 3, "e aí?"))
 	waitFor(t, "second", func() bool { return len(e.ag.find("POST", "/api/v1/messages")) == 2 })
@@ -46,7 +46,7 @@ func TestAcceptanceHandoff(t *testing.T) {
 	e := setup(t)
 	mapConv(t, e, "r1", 10, 3, "t1")
 	e.start()
-	e.postAgentes("r1", string(mustJSON(agentMsg("a1", "t1", "[HUMANO]"))))
+	e.reply("r1", agentMsg("a1", "t1", "[HUMANO]"))
 	waitFor(t, "open", func() bool { return len(e.cw.find("POST", convPath+"toggle_status")) == 1 })
 	open := strings.Replace(cwEvent(3, 10, 3, "alô?"), `"pending"`, `"open"`, 1)
 	if e.postChatwoot("r1", "ps-r1", open) != 200 {
@@ -58,7 +58,7 @@ func TestAcceptanceHandoff(t *testing.T) {
 	}
 }
 
-// 5: a reply sent while the bridge was down arrives once, even when the webhook also lands.
+// 5: a reply sent while the bridge was down arrives once, even when a late webhook also fires.
 func TestAcceptanceCatchUp(t *testing.T) {
 	e := setup(t)
 	mapConv(t, e, "r1", 10, 3, "t1")
@@ -70,7 +70,7 @@ func TestAcceptanceCatchUp(t *testing.T) {
 	e.setFeed(agentMsg("seen", "t1", "old"), reply)
 	e.start()
 	waitFor(t, "polled reply", func() bool { return len(e.cw.find("POST", convPath+"messages")) == 1 })
-	e.postAgentes("r1", string(mustJSON(reply)))
+	e.postAgentes("r1", "{}")
 	time.Sleep(100 * time.Millisecond)
 	if n := len(e.cw.find("POST", convPath+"messages")); n != 1 {
 		t.Fatalf("delivered %d times", n)
@@ -83,8 +83,8 @@ func TestAcceptanceAgentUnreachable(t *testing.T) {
 		r.Timeouts.NudgeAfter.D = 0
 		r.Timeouts.HandoffAfter.D = 200 * time.Millisecond
 	})
-	e.ag.failAll(400)
 	e.start()
+	e.ag.failAll(400)
 	e.postChatwoot("r1", "ps-r1", cwEvent(1, 10, 3, "oi"))
 	waitFor(t, "handoff", func() bool { return len(e.cw.find("POST", convPath+"toggle_status")) == 1 })
 }
@@ -99,7 +99,7 @@ func TestAcceptanceIsolation(t *testing.T) {
 	if !strings.Contains(e.ag.find("POST", "/api/v1/messages")[0].Body, `"channel_id":"ch-r2"`) {
 		t.Fatal("r2 posted to the wrong channel")
 	}
-	e.postAgentes("r2", string(mustJSON(agentMsg("x1", "t1", "cross"))))
+	e.reply("r2", agentMsg("x1", "t1", "cross"))
 	time.Sleep(100 * time.Millisecond)
 	if len(e.cw.find("POST", convPath+"messages")) != 0 {
 		t.Fatal("r2 reply reached an r1 conversation")

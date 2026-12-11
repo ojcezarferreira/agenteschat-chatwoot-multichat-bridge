@@ -71,7 +71,6 @@ webhook bodies appear only with `log_level: debug`.
 | `no conversation for this thread` | A reply for a thread the bridge did not open. Skipped after two retries. |
 | `ignored chatwoot event` | Debug only. A Chatwoot event the bridge does not act on, with the reason fields. |
 | `handoff step skipped` | Chatwoot rejected the label or team step. The conversation was still opened. |
-| `agentes webhook without a message` | Unknown webhook body. Turn on debug and inspect `body`. |
 | `msg=queue` | A job failed and will retry, or died after its last attempt. |
 | `route disabled` | Boot validation rejected the route. |
 | `consumer stopped` | A queue stopped outside shutdown (usually the database). Restart the bridge. |
@@ -82,9 +81,6 @@ The agentes.chat API calls follow its published OpenAPI document. The items belo
 follow public documentation only and need a check against live traffic. Run
 once with `log_level: debug` to see them.
 
-- The agentes.chat webhook body is undocumented. The parser looks for the
-  message at the root, `data`, `message`, or `data.message`. Tighten
-  `agentes.ParseWebhook` once you have seen the real shape.
 - The Chatwoot Agent Bot payload fields the bridge reads: `event`, `message_type`
   (as the string `incoming`), `private`, `conversation.status`, `account.id`,
   `inbox.id`, `attachments[].data_url`, and `sender.name`. If one differs, every

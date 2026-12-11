@@ -13,8 +13,14 @@ fi
 go vet ./...
 
 mkdir -p coverage
-go test -race -count=1 -covermode=atomic -coverpkg=./internal/... \
-	-coverprofile=coverage/cover.out "$@" ./... | tee coverage/test.log
+# No pipe here: a pipe would hide go test's exit status.
+if ! go test -race -count=1 -covermode=atomic -coverpkg=./internal/... \
+	-coverprofile=coverage/cover.out "$@" ./... >coverage/test.log 2>&1; then
+	cat coverage/test.log
+	echo "tests failed" >&2
+	exit 1
+fi
+cat coverage/test.log
 
 if ! grep -q '^ok' coverage/test.log; then
 	echo "no test package passed" >&2

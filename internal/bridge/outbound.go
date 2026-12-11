@@ -44,16 +44,12 @@ func accept(r *config.Route, m agentes.Message) bool {
 	return false
 }
 
-// enqueueReply queues a reply once per message id, whether it came by webhook or by polling.
+// enqueueReply queues an accepted reply once per message id.
 func (b *Bridge) enqueueReply(ctx context.Context, tx *sql.Tx, rt *route, m agentes.Message) error {
 	if !accept(&rt.Route, m) {
 		return nil
 	}
-	body, key := mustMarshal(m), "ag:"+m.ID
-	if tx == nil {
-		return rt.out.Publish(ctx, body, key, 0)
-	}
-	return rt.out.PublishTx(ctx, tx, body, key, 0)
+	return rt.out.PublishTx(ctx, tx, mustMarshal(m), "ag:"+m.ID, 0)
 }
 
 // handleReply delivers one reply to Chatwoot. The send is the only call that

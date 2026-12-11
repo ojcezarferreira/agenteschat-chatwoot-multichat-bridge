@@ -63,7 +63,10 @@ func (b *Bridge) chatwootWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// agentesWebhook verifies a Standard Webhooks delivery and queues the reply it carries.
+// agentesWebhook verifies a Standard Webhooks delivery and wakes the route's poller.
+// The body is undocumented, so it is only logged at debug level: the poller reads the
+// replies from GET /api/v1/messages, whose schema is published. A repeated delivery
+// only causes one more read, so webhook ids need no deduplication.
 func (b *Bridge) agentesWebhook(w http.ResponseWriter, r *http.Request) {
 	rt := b.routes[r.PathValue("route")]
 	if rt == nil {
@@ -81,14 +84,9 @@ func (b *Bridge) agentesWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.log.Debug("agentes webhook", "route_id", rt.ID, "webhook_id", r.Header.Get("webhook-id"), "body", string(body))
-	msg, ok := agentes.ParseWebhook(body)
-	if !ok {
-		b.log.Info("agentes webhook without a message", "route_id", rt.ID, "webhook_id", r.Header.Get("webhook-id"))
-		return
-	}
-	if err := b.enqueueReply(r.Context(), nil, rt, msg); err != nil {
-		b.log.Error("queue reply", "route_id", rt.ID, "message_id", msg.ID, "err", err)
-		http.Error(w, "queue unavailable", http.StatusInternalServerError)
+	select {
+	case rt.wake <- struct{}{}:
+	default: // a poll is already pending and will read this reply too
 	}
 }
 

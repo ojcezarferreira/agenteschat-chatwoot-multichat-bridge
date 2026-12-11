@@ -22,8 +22,8 @@ Dependencies point downward: `app` → `bridge` → `store`, `chatwoot`, `agente
 
 ```
 Chatwoot ──POST /chatwoot/{route}/{secret}──▶ queue in:{route} ──▶ agentes.chat POST /api/v1/messages
-agentes.chat ──POST /agentes/{route}────────▶ queue out:{route} ─▶ Chatwoot outgoing message
-agentes.chat ◀──GET /api/v1/messages (poll)──┘ (same queue, deduplicated by message id)
+agentes.chat ──POST /agentes/{route}──▶ wake poller ──GET /api/v1/messages──▶ queue out:{route} ─▶ Chatwoot
+                                         (also every poll_interval)        (deduplicated by message id)
                                              queue timers ──────▶ nudge or handoff
 ```
 

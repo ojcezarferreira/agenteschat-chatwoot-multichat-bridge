@@ -27,6 +27,8 @@ type route struct {
 	// in and out each run with one worker, so a route keeps message order and a
 	// failing remote only stalls its own route.
 	in, out *store.Queue
+	// wake holds at most one pending poll request from the webhook.
+	wake chan struct{}
 }
 
 type Bridge struct {
@@ -52,6 +54,7 @@ func New(ctx context.Context, st *store.Store, routes []config.Route, hc *http.C
 			ag:    agentes.New(r.Agentes.BaseURL, r.Agentes.Token, hc),
 			in:    queue("in:" + r.ID),
 			out:   queue("out:" + r.ID),
+			wake:  make(chan struct{}, 1),
 		}
 	}
 	if qerr != nil {
@@ -122,6 +125,7 @@ func (b *Bridge) pollLoop(ctx context.Context, rt *route, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-rt.wake:
 		}
 	}
 }

@@ -164,7 +164,9 @@ func TestPoll(t *testing.T) {
 		t.Fatalf("empty channel cursor %q %v", c, ok)
 	}
 
-	feed := []agentes.Message{agentMsg("old1", "t1", "old"), agentMsg("old2", "t1", "old")}
+	echo := agentMsg("echo", "t1", "the bridge's own post")
+	echo.Author.Type = "app"
+	feed := []agentes.Message{agentMsg("old1", "t1", "old"), agentMsg("old2", "t1", "old"), echo}
 	for i := range 150 {
 		feed = append(feed, agentMsg(fmt.Sprintf("n%03d", i), "t1", fmt.Sprintf("reply %d", i)))
 	}
@@ -172,7 +174,7 @@ func TestPoll(t *testing.T) {
 	if err := e.b.poll(ctx, rt); err != nil {
 		t.Fatal(err)
 	}
-	if c, _, _ := e.st.Cursor(ctx, "r1"); c != "n149" {
+	if c, _, _ := e.st.Cursor(ctx, "r1"); c != "n149" { // 151 new messages: pages of 100 and 51
 		t.Fatalf("cursor after two pages %q", c)
 	}
 	if got := len(e.ag.find("GET", "/api/v1/messages?after=")); got != 2 {
@@ -281,8 +283,8 @@ func TestNewErrors(t *testing.T) {
 
 func TestRunReportsQueueErrors(t *testing.T) {
 	e := setup(t)
-	e.ag.failAll(400)
 	e.start()
+	e.ag.failAll(400)
 	e.postChatwoot("r1", "ps-r1", cwEvent(1, 10, 3, "hi"))
 	waitFor(t, "queue error log", func() bool { return strings.Contains(e.logs.String(), "msg=queue") })
 }
