@@ -197,7 +197,7 @@ func (c *Config) resolve(r *Route, getenv func(string) string) error {
 		{r.Agentes.WebhookSecretEnv, &r.Agentes.WebhookSecret},
 	} {
 		if *s.dst = getenv(s.env); s.env == "" || *s.dst == "" {
-			return fmt.Errorf("environment variable %q is empty or unset", s.env)
+			return fmt.Errorf("secret %q is empty or unset (set it in BRIDGE_SECRETS or the environment)", s.env)
 		}
 	}
 	return nil

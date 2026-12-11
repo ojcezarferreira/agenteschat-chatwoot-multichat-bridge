@@ -30,8 +30,12 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	getenv, err := withSecrets(getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	var cfg *config.Config
-	var err error
 	if inline := getenv("BRIDGE_CONFIG_JSON"); inline != "" {
 		cfg, err = config.Parse([]byte(inline), getenv)
 	} else {
@@ -57,6 +61,27 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		return 1
 	}
 	return 0
+}
+
+// withSecrets lets BRIDGE_SECRETS carry every route secret as NAME=value entries
+// separated by spaces or newlines, so adding a route never needs a new deployment variable.
+// Its entries win over variables of the same name.
+func withSecrets(getenv func(string) string) (func(string) string, error) {
+	secrets := map[string]string{}
+	for i, entry := range strings.Fields(getenv("BRIDGE_SECRETS")) {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok || name == "" {
+			// Never echo the entry: it may be a secret pasted without its name.
+			return nil, fmt.Errorf("BRIDGE_SECRETS: entry %d is not NAME=value", i+1)
+		}
+		secrets[name] = value
+	}
+	return func(k string) string {
+		if v, ok := secrets[k]; ok {
+			return v
+		}
+		return getenv(k)
+	}, nil
 }
 
 // healthcheck exists because the scratch image has no curl.

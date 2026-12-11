@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,5 +153,27 @@ func TestHealthcheckUnhealthy(t *testing.T) {
 	defer srv.Close()
 	if code := healthcheck(context.Background(), srv.Listener.Addr().String()); code != 1 {
 		t.Fatalf("503 reported healthy: %d", code)
+	}
+}
+
+func TestBridgeSecrets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	defer srv.Close()
+	raw, _ := os.ReadFile(writeConfig(t, srv.Listener.Addr().String(), "unused.db", "http://unused"))
+	only := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+	// Every route secret in one variable, mixing spaces and newlines; nothing else in the environment.
+	env := only(map[string]string{"BRIDGE_CONFIG_JSON": string(raw), "BRIDGE_SECRETS": "CW_BOT=b CW_PATH=p\nAG_TOKEN=t\n\n AG_SECRET=whsec_c2VjcmV0=="})
+	if code := Run(context.Background(), []string{"-healthcheck"}, env, io.Discard); code != 0 {
+		t.Fatalf("secrets from BRIDGE_SECRETS: %d", code)
+	}
+
+	var stderr strings.Builder
+	env = only(map[string]string{"BRIDGE_CONFIG_JSON": string(raw), "BRIDGE_SECRETS": "CW_BOT=b super-secret-token"})
+	if code := Run(context.Background(), []string{"-healthcheck"}, env, &stderr); code != 1 {
+		t.Fatalf("malformed BRIDGE_SECRETS accepted: %d", code)
+	}
+	if strings.Contains(stderr.String(), "super-secret-token") || !strings.Contains(stderr.String(), "entry 2") {
+		t.Fatalf("error must name the entry without echoing it: %q", stderr.String())
 	}
 }

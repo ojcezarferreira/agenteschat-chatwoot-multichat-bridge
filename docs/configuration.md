@@ -5,8 +5,24 @@ The bridge reads one JSON document and takes every secret from the environment.
 - `BRIDGE_CONFIG_JSON` holds the whole document inline. When set, it wins.
 - Otherwise `-config` (default: env `BRIDGE_CONFIG`, then `config.json`) names a file.
 
-Unknown fields are errors. The complete example is
-[`Deploy/config.example.json`](../Deploy/config.example.json); a test keeps it loadable.
+Unknown fields are errors. [`Deploy/config.example.json`](../Deploy/config.example.json)
+shows one route with every field, and
+[`Deploy/config.multi.example.json`](../Deploy/config.multi.example.json) shows
+three routes across two Chatwoot installations. A test keeps both loadable.
+
+## Secrets
+
+The configuration names each secret with a `*_env` field. The bridge looks each
+name up in two places, in this order:
+
+1. `BRIDGE_SECRETS`: `NAME=value` entries separated by spaces or newlines, for
+   example `CW_BOT_TOKEN_SUPPORT=abc AGI_TOKEN_SUPPORT=agi_x`. The value is
+   everything after the first `=`, so base64 padding is fine. A malformed entry
+   stops the bridge with an error that names its position, never its content.
+2. An environment variable with that name.
+
+Use `BRIDGE_SECRETS` in deployments where adding a variable means editing the
+deployment file, such as the Coolify compose file.
 
 ## Top level
 
@@ -45,7 +61,7 @@ Unknown fields are errors. The complete example is
 | `timeouts.nudge_text` | no | The waiting message. |
 | `timeouts.handoff_after` | no | Duration before an automatic handoff. `0` disables. |
 
-Every `*_env` variable must be set and non-empty, or the bridge refuses to start.
+Every secret a route names must resolve to a non-empty value, or the bridge refuses to start.
 
 ## Boot validation
 

@@ -170,10 +170,13 @@ func dupRoute(body string) string {
 	return body[:start] + route + "," + route + body[strings.LastIndex(body, "]"):]
 }
 
-// The documented example must stay loadable.
-func TestExampleConfig(t *testing.T) {
-	env := env(map[string]string{"CW_BOT_TOKEN_SUPPORT": "x", "CW_PATH_SECRET_SUPPORT": "x", "AGI_TOKEN_SUPPORT": "x", "AGI_WHSEC_SUPPORT": "x"})
-	if _, err := Load("../../Deploy/config.example.json", env); err != nil {
-		t.Fatal(err)
+// The documented examples must stay loadable.
+func TestExampleConfigs(t *testing.T) {
+	anySecret := func(string) string { return "x" }
+	for file, routes := range map[string]int{"config.example.json": 1, "config.multi.example.json": 3} {
+		cfg, err := Load("../../Deploy/"+file, anySecret)
+		if err != nil || len(cfg.Routes) != routes {
+			t.Fatalf("%s: %v", file, err)
+		}
 	}
 }

@@ -37,11 +37,25 @@ ready for Coolify:
 
 1. Create a **Docker Compose** resource from the repository and set the compose
    path to `/Deploy/docker-compose.yml`.
-2. Fill the variables Coolify lists. `BRIDGE_CONFIG_JSON` takes the whole
-   configuration; set `"db": "/data/bridge.db"`.
-3. For each extra route, add its four secrets to the `environment` block in the
-   compose file, with the names the configuration uses.
-4. Give the `bridge` service a domain on port 8080.
+2. Fill the two variables Coolify lists. `BRIDGE_CONFIG_JSON` takes the whole
+   configuration; set `"db": "/data/bridge.db"`. `BRIDGE_SECRETS` takes every
+   secret the configuration names (see [secrets](configuration.md#secrets)).
+3. Give the `bridge` service a domain on port 8080.
+
+### Add a route to a running instance
+
+1. [Set up the route](#set-up-a-route) in agentes.chat and Chatwoot, with the
+   bridge's existing domain in both URLs.
+2. In Coolify, open the resource's environment variables. Append the route
+   object to `routes` in `BRIDGE_CONFIG_JSON`, and append its four
+   `NAME=value` entries to `BRIDGE_SECRETS`.
+3. Redeploy. The volume keeps every existing conversation mapping and queued job.
+4. Check the log line `bridge started`: its `routes` list must include the new id.
+   `route disabled` means the channel id or the app token is wrong.
+
+The restart takes a few seconds. Agent replies written meanwhile are recovered
+by polling. Chatwoot does not document retries for Agent Bot webhooks, so a
+customer message sent during those seconds may be missed.
 
 The `bridge-data` volume holds the SQLite file, the queues, and every
 conversation mapping. Losing it loses the mappings and queued work. Keep it on a
@@ -88,6 +102,6 @@ once with `log_level: debug` to see them.
 - Whether an Agent Bot token may call the label, team assignment, and typing
   endpoints. The bridge treats these as optional, so a rejection only logs.
 - WhatsApp inboxes come from `whatsapp_inbox_ids`, not from the payload.
-- The Coolify specifics in the compose file (`SERVICE_URL_BRIDGE_8080` and a
-  multi-line `BRIDGE_CONFIG_JSON`). Minify the JSON to one line if Coolify
-  mangles it.
+- The Coolify specifics in the compose file (`SERVICE_URL_BRIDGE_8080` and
+  multi-line values in `BRIDGE_CONFIG_JSON` and `BRIDGE_SECRETS`). If Coolify
+  mangles them, minify the JSON to one line and separate secrets with spaces.
