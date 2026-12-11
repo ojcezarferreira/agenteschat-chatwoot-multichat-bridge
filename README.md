@@ -58,98 +58,153 @@ sequenceDiagram
 - **Small and boring.** It uses the Go standard library plus one pure-Go SQLite
   driver, with no cgo. The `scratch` image is about 21 MB and runs as a non-root user.
 
-## Quick start
+## Get started
 
-You need Docker, a Chatwoot account with admin access, and an agentes.chat workspace.
+This guide deploys the bridge on Coolify and connects one agentes.chat agent to
+one Chatwoot inbox. It takes about 15 minutes.
 
-**1. Connect an app in agentes.chat.** Go to Settings › Connectors and MCPs ›
-Integrations › Connect an app. Give it your agent's channel with permission to
-post. Set the webhook to `https://<your-bridge>/agentes/support`, then copy the
-token and the webhook secret.
+**You need:** a Coolify server, a domain for the bridge (this guide uses
+`bridge.example.com`), admin access to a Chatwoot account, and an agentes.chat
+workspace whose agent sits in a channel.
 
-**2. Create an Agent Bot in Chatwoot.** Set its outgoing URL to
-`https://<your-bridge>/chatwoot/support/<random-secret>` and copy its access
-token. Then connect the bot to your inbox under Settings › Inboxes › Bot Configuration.
+### 1. Pick a route id and a path secret
 
-**3. Configure and run.** Copy [`Deploy/config.example.json`](Deploy/config.example.json),
-fill in your URLs, ids, and channel, and start the bridge:
+A *route* is one agent serving one or more inboxes. This guide calls it `support`.
+Generate a random path secret for the Chatwoot URL and keep it:
+
+```sh
+openssl rand -hex 32
+```
+
+### 2. Connect an app in agentes.chat
+
+1. Open **Settings › Connectors and MCPs › Integrations › Connect an app**.
+2. Name it, and add your agent's channel with permission to post.
+3. Set the webhook address to `https://bridge.example.com/agentes/support`.
+4. Copy the **token** (`agi_…`), the **webhook secret** (`whsec_…`), and the
+   **channel id**. The token and the secret are shown only once.
+
+### 3. Create an Agent Bot in Chatwoot
+
+1. Open **Settings › Bots › Add bot**.
+2. Set the webhook URL to `https://bridge.example.com/chatwoot/support/<path secret>`.
+3. Copy the bot's **access token**.
+4. Note your **account id** and **inbox id**. Both appear in the Chatwoot URL:
+   `/app/accounts/<account id>/settings/inboxes/<inbox id>`.
+
+Do not connect the bot to the inbox yet. That is the last step, once the bridge runs.
+
+### 4. Deploy on Coolify
+
+1. Create a new resource from the public repository
+   `https://github.com/ojcezarferreira/agenteschat-chatwoot-multichat-bridge`,
+   branch `main`.
+2. Choose the **Docker Compose** build pack, and set the compose file to
+   `/Deploy/docker-compose.yml`.
+3. Set the domain of the `bridge` service to `https://bridge.example.com:8080`.
+   The `:8080` tells Coolify which container port to route to.
+4. In **Environment Variables**, set `BRIDGE_CONFIG_JSON` with your Chatwoot URL,
+   account id, inbox id, and channel id:
+
+   ```json
+   {
+     "db": "/data/bridge.db",
+     "chatwoots": {
+       "main": { "base_url": "https://chat.example.com" }
+     },
+     "routes": [
+       {
+         "id": "support",
+         "chatwoot": "main",
+         "account_id": 1,
+         "inbox_ids": [3],
+         "bot_token_env": "CW_BOT_TOKEN_SUPPORT",
+         "path_secret_env": "CW_PATH_SECRET_SUPPORT",
+         "agentes": {
+           "base_url": "https://agentes.chat",
+           "channel_id": "<channel id>",
+           "token_env": "AGI_TOKEN_SUPPORT",
+           "webhook_secret_env": "AGI_WHSEC_SUPPORT"
+         }
+       }
+     ]
+   }
+   ```
+
+5. Set `BRIDGE_SECRETS` with the four secrets. The names match the `*_env`
+   fields above:
+
+   ```
+   CW_BOT_TOKEN_SUPPORT=<Chatwoot bot access token>
+   CW_PATH_SECRET_SUPPORT=<path secret from step 1>
+   AGI_TOKEN_SUPPORT=agi_<agentes.chat token>
+   AGI_WHSEC_SUPPORT=whsec_<agentes.chat webhook secret>
+   ```
+
+6. Click **Deploy**.
+
+### 5. Check that it runs
+
+- `https://bridge.example.com/healthz` answers `ok`.
+- The logs show `bridge started` with `"routes":["support"]`.
+- If they show `route disabled` instead, the channel id or the agentes.chat
+  token is wrong. Fix the variable and redeploy.
+
+### 6. Connect the bot to the inbox
+
+In Chatwoot, open **Settings › Inboxes ›** your inbox **› Bot Configuration**,
+select the bot from step 3, and save. New conversations now start with the bot.
+
+Write to the inbox. The agent answers in seconds. When the agent writes
+`[HUMANO]`, the conversation opens for your team and the bot stops answering it.
+
+Next steps: add [timeouts and handoff options](docs/configuration.md#route), or
+[more agents](#many-chats-many-agents).
+
+### Run elsewhere
+
+The same compose file runs on any Docker host. It publishes no port, because
+Coolify routes traffic through its proxy. Add `ports: ["8080:8080"]` and put a
+TLS proxy in front, because both webhooks need HTTPS.
 
 ```sh
 export BRIDGE_CONFIG_JSON="$(cat config.json)"
-# Every secret the configuration names, as NAME=value entries:
-export BRIDGE_SECRETS="
-CW_BOT_TOKEN_SUPPORT=...       # Chatwoot Agent Bot token
-CW_PATH_SECRET_SUPPORT=...     # the <random-secret> from step 2
-AGI_TOKEN_SUPPORT=agi_...      # agentes.chat app token
-AGI_WHSEC_SUPPORT=whsec_...    # agentes.chat webhook secret
-"
+export BRIDGE_SECRETS="$(cat secrets.env)"   # the NAME=value lines from step 4
 docker compose -f Deploy/docker-compose.yml up -d --build
 ```
 
-Both webhooks must reach the bridge over HTTPS. The compose file publishes no
-port, because Coolify routes traffic through its proxy. Elsewhere, add
-`ports: ["8080:8080"]` and put a TLS proxy in front. Then write to your inbox:
-the agent replies in seconds.
-
-### Deploy on Coolify
-
-Create a **Docker Compose** resource from this repository with the compose path
-`/Deploy/docker-compose.yml`. Fill its two variables, `BRIDGE_CONFIG_JSON` and
-`BRIDGE_SECRETS`, and give the `bridge` service a domain on port 8080. The compose file already sets the
-persistent volume, the health check, and a 30-second graceful shutdown. See
-[operations](docs/operations.md#docker-and-coolify) for the details.
-
-### Run without Docker
+Without Docker, build and run the binary:
 
 ```sh
 go build -o bridge .
-./bridge -config config.json      # or set BRIDGE_CONFIG_JSON
+./bridge -config config.json
 ```
 
-Go 1.27.x is required: the SQLite driver checks each new Go minor release before
-it builds on it. No C compiler is needed.
+Go 1.27.x is required, because the SQLite driver checks each new Go minor
+release before it builds on it. No C compiler is needed.
 
 ## Configuration
 
-A JSON document describes the routes. Secrets stay in environment variables,
-and the document names them. Here is a minimal route:
-
-```json
-{
-  "db": "/data/bridge.db",
-  "chatwoots": { "main": { "base_url": "https://chat.example.com" } },
-  "routes": [{
-    "id": "support",
-    "chatwoot": "main",
-    "account_id": 1,
-    "inbox_ids": [3],
-    "bot_token_env": "CW_BOT_TOKEN_SUPPORT",
-    "path_secret_env": "CW_PATH_SECRET_SUPPORT",
-    "agentes": {
-      "base_url": "https://agentes.chat",
-      "token_env": "AGI_TOKEN_SUPPORT",
-      "webhook_secret_env": "AGI_WHSEC_SUPPORT",
-      "channel_id": "<channel uuid>"
-    }
-  }]
-}
-```
-
+A JSON document describes the routes. The [get started](#4-deploy-on-coolify)
+example is a complete minimal configuration. Secrets never go in the document:
+it only names them, and `BRIDGE_SECRETS` or the environment holds their values.
 Every field, default, and the boot validation are described in
 [configuration](docs/configuration.md).
 
 ### Many chats, many agents
 
 One instance serves any number of routes. Each route links inboxes of one
-Chatwoot account to one agentes.chat channel, and every route has its own app
-token, webhook secret, and Agent Bot. This setup runs three agents for two
+Chatwoot account to one agentes.chat channel. Every route has its own Agent
+Bot, app token, and webhook secret. This setup runs three agents for two
 Chatwoot installations:
 
 | Route | Chatwoot | Inboxes | Agent |
 | --- | --- | --- | --- |
 | `support` | `main`, account 1 | web chat 3, WhatsApp 7 | Support agent; hands off to team 2 |
 | `sales` | `main`, account 1 | web chat 5 | Sales agent; hands off after 15 minutes |
-| `acme-helpdesk` | `acme`, account 4 | email 1, WhatsApp 2 | `@helpdesk` in a shared channel, and team replies forwarded |
+| `acme-helpdesk` | `acme`, account 4 | email 1, WhatsApp 2 | `@helpdesk` in a shared channel; team replies forwarded |
+
+The document lists both Chatwoot installations once, then one object per route:
 
 ```json
 {
@@ -159,34 +214,100 @@ Chatwoot installations:
     "acme": { "base_url": "https://support.acme.example" }
   },
   "routes": [
-    { "id": "support", "chatwoot": "main", "account_id": 1,
-      "inbox_ids": [3, 7], "whatsapp_inbox_ids": [7],
-      "bot_token_env": "CW_BOT_TOKEN_SUPPORT", "path_secret_env": "CW_PATH_SECRET_SUPPORT",
-      "agentes": { "base_url": "https://agentes.chat", "channel_id": "<support channel>",
-                   "token_env": "AGI_TOKEN_SUPPORT", "webhook_secret_env": "AGI_WHSEC_SUPPORT" },
-      "handoff": { "team_id": 2, "label": "needs-human" } },
-
-    { "id": "sales", "chatwoot": "main", "account_id": 1, "inbox_ids": [5],
-      "bot_token_env": "CW_BOT_TOKEN_SALES", "path_secret_env": "CW_PATH_SECRET_SALES",
-      "agentes": { "base_url": "https://agentes.chat", "channel_id": "<sales channel>",
-                   "token_env": "AGI_TOKEN_SALES", "webhook_secret_env": "AGI_WHSEC_SALES" },
-      "timeouts": { "handoff_after": "15m" } },
-
-    { "id": "acme-helpdesk", "chatwoot": "acme", "account_id": 4,
-      "inbox_ids": [1, 2], "whatsapp_inbox_ids": [2],
-      "bot_token_env": "CW_BOT_TOKEN_ACME", "path_secret_env": "CW_PATH_SECRET_ACME",
-      "agentes": { "base_url": "https://agentes.chat", "channel_id": "<shared channel>",
-                   "token_env": "AGI_TOKEN_ACME", "webhook_secret_env": "AGI_WHSEC_ACME",
-                   "mention": "@helpdesk", "agent_id": "<helpdesk agent id>" },
-      "forward_people": true }
+    { "id": "support", "...": "see below" },
+    { "id": "sales", "...": "see below" },
+    { "id": "acme-helpdesk", "...": "see below" }
   ]
 }
 ```
 
-`BRIDGE_SECRETS` then holds twelve entries, four per route: `CW_BOT_TOKEN_*`,
-`CW_PATH_SECRET_*`, `AGI_TOKEN_*`, and `AGI_WHSEC_*`. The full file is
-[`Deploy/config.multi.example.json`](Deploy/config.multi.example.json). Each
-route gets its own URLs:
+<details>
+<summary><code>support</code>: web chat and WhatsApp, hands off to a team</summary>
+
+```json
+{
+  "id": "support",
+  "chatwoot": "main",
+  "account_id": 1,
+  "inbox_ids": [3, 7],
+  "whatsapp_inbox_ids": [7],
+  "bot_token_env": "CW_BOT_TOKEN_SUPPORT",
+  "path_secret_env": "CW_PATH_SECRET_SUPPORT",
+  "agentes": {
+    "base_url": "https://agentes.chat",
+    "channel_id": "<support channel id>",
+    "token_env": "AGI_TOKEN_SUPPORT",
+    "webhook_secret_env": "AGI_WHSEC_SUPPORT"
+  },
+  "handoff": {
+    "team_id": 2,
+    "label": "needs-human"
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><code>sales</code>: one web chat, automatic handoff after 15 minutes</summary>
+
+```json
+{
+  "id": "sales",
+  "chatwoot": "main",
+  "account_id": 1,
+  "inbox_ids": [5],
+  "bot_token_env": "CW_BOT_TOKEN_SALES",
+  "path_secret_env": "CW_PATH_SECRET_SALES",
+  "agentes": {
+    "base_url": "https://agentes.chat",
+    "channel_id": "<sales channel id>",
+    "token_env": "AGI_TOKEN_SALES",
+    "webhook_secret_env": "AGI_WHSEC_SALES"
+  },
+  "timeouts": {
+    "handoff_after": "15m"
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><code>acme-helpdesk</code>: another Chatwoot, a channel shared by several agents</summary>
+
+```json
+{
+  "id": "acme-helpdesk",
+  "chatwoot": "acme",
+  "account_id": 4,
+  "inbox_ids": [1, 2],
+  "whatsapp_inbox_ids": [2],
+  "bot_token_env": "CW_BOT_TOKEN_ACME",
+  "path_secret_env": "CW_PATH_SECRET_ACME",
+  "agentes": {
+    "base_url": "https://agentes.chat",
+    "channel_id": "<shared channel id>",
+    "token_env": "AGI_TOKEN_ACME",
+    "webhook_secret_env": "AGI_WHSEC_ACME",
+    "mention": "@helpdesk",
+    "agent_id": "<helpdesk agent id>"
+  },
+  "forward_people": true
+}
+```
+
+</details>
+
+`BRIDGE_SECRETS` holds four entries per route, twelve in all:
+
+```
+CW_BOT_TOKEN_SUPPORT=…   CW_PATH_SECRET_SUPPORT=…   AGI_TOKEN_SUPPORT=…   AGI_WHSEC_SUPPORT=…
+CW_BOT_TOKEN_SALES=…     CW_PATH_SECRET_SALES=…     AGI_TOKEN_SALES=…     AGI_WHSEC_SALES=…
+CW_BOT_TOKEN_ACME=…      CW_PATH_SECRET_ACME=…      AGI_TOKEN_ACME=…      AGI_WHSEC_ACME=…
+```
+
+Each route gets its own URLs:
 
 | Route | Chatwoot Agent Bot URL | agentes.chat app webhook |
 | --- | --- | --- |
@@ -194,36 +315,35 @@ route gets its own URLs:
 | `sales` | `https://bridge.example.com/chatwoot/sales/<secret>` | `https://bridge.example.com/agentes/sales` |
 | `acme-helpdesk` | `https://bridge.example.com/chatwoot/acme-helpdesk/<secret>` | `https://bridge.example.com/agentes/acme-helpdesk` |
 
+The complete file is [`Deploy/config.multi.example.json`](Deploy/config.multi.example.json).
+
 ### Add chats and agents to a running Coolify instance
 
-This example adds the `sales` agent to a bridge that already serves `support` at
-`https://bridge.example.com`.
+This example adds the `sales` agent to a bridge that already serves `support`.
 
-1. **agentes.chat.** Connect a new app with the sales agent's channel (permission
-   to post). Set its webhook to `https://bridge.example.com/agentes/sales`, then
-   copy the token, the webhook secret, and the channel id.
-2. **Chatwoot.** Create an Agent Bot with the outgoing URL
-   `https://bridge.example.com/chatwoot/sales/<secret>`, where `<secret>` comes from
-   `openssl rand -hex 32`. Copy its token, and connect it to inbox 5.
-3. **Coolify.** Open the bridge resource and go to **Environment Variables**.
-   - In `BRIDGE_CONFIG_JSON`, append the `sales` route object to `routes`.
-   - In `BRIDGE_SECRETS`, append the four new entries:
+1. Do [step 2](#2-connect-an-app-in-agenteschat) and
+   [step 3](#3-create-an-agent-bot-in-chatwoot) of the get started guide with
+   the route id `sales` and a new path secret.
+2. In Coolify, open the bridge resource's **Environment Variables**:
+   - In `BRIDGE_CONFIG_JSON`, add the [`sales` route object](#many-chats-many-agents)
+     to the `routes` list.
+   - In `BRIDGE_SECRETS`, add its four entries:
 
      ```
-     CW_BOT_TOKEN_SALES=<bot token> CW_PATH_SECRET_SALES=<secret>
-     AGI_TOKEN_SALES=agi_<token> AGI_WHSEC_SALES=whsec_<secret>
+     CW_BOT_TOKEN_SALES=<bot token>
+     CW_PATH_SECRET_SALES=<path secret>
+     AGI_TOKEN_SALES=agi_<token>
+     AGI_WHSEC_SALES=whsec_<secret>
      ```
-4. **Redeploy** the resource. The volume keeps every conversation and queued job.
-5. **Check the logs.** The line `bridge started` must list
-   `"routes":["sales","support"]`. If it says `route disabled`, the channel id or
-   the app token is wrong. Write to inbox 5 to see the sales agent answer.
+3. **Redeploy.** The volume keeps every conversation and queued job.
+4. Check that the `bridge started` log line lists `"routes":["sales","support"]`.
+5. Connect the new bot to inbox 5 ([step 6](#6-connect-the-bot-to-the-inbox)).
 
-To add another inbox to an existing agent, add its id to that route's
-`inbox_ids` and connect the same Agent Bot to the inbox in Chatwoot. No new
-secrets are needed. To remove a route, delete it from both variables and
-redeploy. The redeploy takes a few seconds; see
-[adding a route](docs/operations.md#add-a-route-to-a-running-instance) for what
-happens to messages during the restart.
+To add an inbox to an existing agent, add its id to that route's `inbox_ids`,
+redeploy, and connect the same bot to the inbox. No new secrets are needed. To
+remove a route, delete it from both variables and redeploy. The restart takes a
+few seconds; [adding a route](docs/operations.md#add-a-route-to-a-running-instance)
+explains what happens to messages meanwhile.
 
 ## Endpoints
 

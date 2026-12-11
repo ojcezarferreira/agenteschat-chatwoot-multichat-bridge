@@ -17,9 +17,9 @@
       "path_secret_env": "CW_PATH_SECRET_SUPPORT",
       "agentes": {
         "base_url": "https://agentes.chat",
+        "channel_id": "00000000-0000-0000-0000-000000000000",
         "token_env": "AGI_TOKEN_SUPPORT",
         "webhook_secret_env": "AGI_WHSEC_SUPPORT",
-        "channel_id": "00000000-0000-0000-0000-000000000000",
         "mention": "",
         "agent_id": ""
       },

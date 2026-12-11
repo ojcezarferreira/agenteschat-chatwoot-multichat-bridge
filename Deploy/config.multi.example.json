@@ -15,12 +15,14 @@
       "path_secret_env": "CW_PATH_SECRET_SUPPORT",
       "agentes": {
         "base_url": "https://agentes.chat",
+        "channel_id": "<support channel id>",
         "token_env": "AGI_TOKEN_SUPPORT",
-        "webhook_secret_env": "AGI_WHSEC_SUPPORT",
-        "channel_id": "11111111-1111-1111-1111-111111111111"
+        "webhook_secret_env": "AGI_WHSEC_SUPPORT"
       },
-      "handoff": { "team_id": 2, "label": "needs-human" },
-      "timeouts": { "nudge_after": "3m", "nudge_text": "Just a moment…", "handoff_after": "10m" }
+      "handoff": {
+        "team_id": 2,
+        "label": "needs-human"
+      }
     },
     {
       "id": "sales",
@@ -31,11 +33,13 @@
       "path_secret_env": "CW_PATH_SECRET_SALES",
       "agentes": {
         "base_url": "https://agentes.chat",
+        "channel_id": "<sales channel id>",
         "token_env": "AGI_TOKEN_SALES",
-        "webhook_secret_env": "AGI_WHSEC_SALES",
-        "channel_id": "22222222-2222-2222-2222-222222222222"
+        "webhook_secret_env": "AGI_WHSEC_SALES"
       },
-      "timeouts": { "handoff_after": "15m" }
+      "timeouts": {
+        "handoff_after": "15m"
+      }
     },
     {
       "id": "acme-helpdesk",
@@ -47,14 +51,13 @@
       "path_secret_env": "CW_PATH_SECRET_ACME",
       "agentes": {
         "base_url": "https://agentes.chat",
+        "channel_id": "<shared channel id>",
         "token_env": "AGI_TOKEN_ACME",
         "webhook_secret_env": "AGI_WHSEC_ACME",
-        "channel_id": "33333333-3333-3333-3333-333333333333",
         "mention": "@helpdesk",
-        "agent_id": "helpdesk-agent-id"
+        "agent_id": "<helpdesk agent id>"
       },
-      "forward_people": true,
-      "handoff": { "marker": "[HUMAN]", "label": "escalated" }
+      "forward_people": true
     }
   ]
 }
